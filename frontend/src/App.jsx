@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Download,
   FileArchive,
@@ -44,6 +45,7 @@ export default function App() {
     }
     setLoading(true);
     setError('');
+    setResult(null);
     try {
       const formData = new FormData();
       formData.append('file', file);
@@ -205,7 +207,7 @@ export default function App() {
               >
                 <FileArchive size={16} /> {loading ? 'Compressing...' : 'Compress (.huf)'}
               </button>
-              {result?.operation === 'compress' && result.downloadUrl && (
+              {result?.operation === 'compress' && (result.reduced ?? result.spaceSavedPercent > 0) && result.downloadUrl && (
                 <a className="btn btn-success" href={result.downloadUrl}>
                   <Download size={16} /> Download {result.outputFilename}
                 </a>
@@ -227,12 +229,12 @@ export default function App() {
                     Selected: <strong>{decompressFile.name}</strong> ({formatBytes(decompressFile.size)})
                   </span>
                 ) : (
-                  <span style={{ color: 'var(--muted)' }}>Select a .huf file produced by the HUF6 compressor</span>
+                  <span style={{ color: 'var(--muted)' }}>Select a .huf, .g6z, or .g6zst compressed file</span>
                 )}
               </div>
               <input
                 type="file"
-                accept=".huf,application/octet-stream"
+                accept=".huf,.g6z,.g6zst,application/octet-stream"
                 onChange={(e) => setDecompressFile(e.target.files?.[0] || null)}
               />
             </div>
@@ -257,11 +259,35 @@ export default function App() {
 
       {result && tab !== 'dashboard' && (
         <div>
+          {result.operation === 'compress' && (
+            (result.reduced ?? result.spaceSavedPercent > 0) ? (
+              <div className="alert success">
+                <CheckCircle2 size={18} />
+                <span>
+                  Compression succeeded using <strong>{result.selectedAlgorithm || 'Huffman Coding (HUF6)'}</strong>: reduced size by{' '}
+                  <strong>{result.spaceSavedPercent.toFixed(2)}%</strong> (
+                  {(result.originalSizeBytes - result.compressedSizeBytes).toLocaleString()} bytes saved:{' '}
+                  {result.originalSizeBytes.toLocaleString()} B → {result.compressedSizeBytes.toLocaleString()} B).{' '}
+                  Your original file has not been modified.
+                </span>
+              </div>
+            ) : (
+              <div className="alert warning">
+                <AlertTriangle size={18} />
+                <span>
+                  {result.reason ||
+                    "No lossless size reduction was possible. The file may already contain compressed data or have high-entropy content. Your original file has not been modified."}
+                </span>
+              </div>
+            )
+          )}
+
           {result.operation === 'decompress' && (
             <div className={`alert ${result.checksumOk ? 'success' : 'error'}`}>
               <ShieldCheck size={18} />
               <span>
-                CRC-32 Verification: <strong>{result.checksumOk ? 'PASSED' : 'FAILED'}</strong> · Checksum{' '}
+                CRC-32 Verification: <strong>{result.checksumOk ? 'PASSED' : 'FAILED'}</strong> · Algorithm:{' '}
+                <strong>{result.selectedAlgorithm || 'Huffman Coding (HUF6)'}</strong> · Checksum{' '}
                 <code className="mono">{result.crc32}</code>
               </span>
             </div>
@@ -281,21 +307,53 @@ export default function App() {
                     : result.restoredSizeBytes,
                 )}
               </div>
+              <div className="mono" style={{ fontSize: '0.75rem', color: 'var(--muted)', marginTop: 2 }}>
+                {(result.operation === 'analyze'
+                  ? result.fileSizeBytes
+                  : result.operation === 'compress'
+                  ? result.originalSizeBytes
+                  : result.restoredSizeBytes
+                ).toLocaleString()} bytes
+              </div>
             </div>
 
             {result.operation !== 'analyze' && (
               <div className="stat-box">
                 <div className="stat-label">Compressed Size</div>
                 <div className="stat-value">{formatBytes(result.compressedSizeBytes)}</div>
+                <div className="mono" style={{ fontSize: '0.75rem', color: 'var(--muted)', marginTop: 2 }}>
+                  {result.compressedSizeBytes.toLocaleString()} bytes
+                </div>
               </div>
             )}
 
             {result.operation === 'compress' && (
               <>
                 <div className="stat-box">
+                  <div className="stat-label">Algorithm Selected</div>
+                  <div className="stat-value" style={{ fontSize: '1.05rem', color: (result.reduced ?? result.spaceSavedPercent > 0) ? 'var(--accent)' : 'var(--warning)' }}>
+                    {result.selectedAlgorithm || 'Huffman Coding (HUF6)'}
+                  </div>
+                  {result.candidates && (
+                    <div className="mono" style={{ fontSize: '0.72rem', color: 'var(--muted)', marginTop: 4 }}>
+                      HUF6: {result.candidates.huffmanBytes.toLocaleString()} B · DEFLATE: {result.candidates.deflateBytes.toLocaleString()} B
+                      {result.candidates.zstdBytes != null && ` · ZSTD: ${result.candidates.zstdBytes.toLocaleString()} B`}
+                    </div>
+                  )}
+                </div>
+                <div className="stat-box">
                   <div className="stat-label">Space Saved</div>
-                  <div className="stat-value" style={{ color: result.spaceSavedPercent >= 0 ? 'var(--success)' : 'var(--warning)' }}>
+                  <div className="stat-value" style={{ color: (result.reduced ?? result.spaceSavedPercent > 0) ? 'var(--success)' : 'var(--warning)' }}>
                     {result.spaceSavedPercent.toFixed(2)}%
+                  </div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">Ratio (Compressed / Original)</div>
+                  <div className="stat-value mono">
+                    {result.originalSizeBytes > 0 ? result.compressionRatio.toFixed(4) : 'N/A'}
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--muted)', marginTop: 2 }}>
+                    &lt; 1.00 = space saved
                   </div>
                 </div>
                 <div className="stat-box">
@@ -320,11 +378,13 @@ export default function App() {
               </>
             )}
 
-            {result.operation === 'decompress' && (
+          {result.operation === 'decompress' && (
               <>
                 <div className="stat-box">
-                  <div className="stat-label">Unique Symbols</div>
-                  <div className="stat-value">{result.uniqueSymbols}</div>
+                  <div className="stat-label">Algorithm</div>
+                  <div className="stat-value" style={{ fontSize: '1.05rem' }}>
+                    {result.selectedAlgorithm || 'Huffman Coding (HUF6)'}
+                  </div>
                 </div>
                 <div className="stat-box">
                   <div className="stat-label">Execution Time</div>
@@ -334,12 +394,14 @@ export default function App() {
             )}
           </div>
 
-          <HuffmanTreeVisualizer tree={result.tree} />
+          {result.tree && <HuffmanTreeVisualizer tree={result.tree} />}
 
-          <div className="grid-2">
-            <FrequencyChart frequencies={result.frequencies} />
-            <CodeTableView codeTable={result.codeTable} />
-          </div>
+          {result.frequencies && result.frequencies.length > 0 && (
+            <div className="grid-2">
+              <FrequencyChart frequencies={result.frequencies} />
+              <CodeTableView codeTable={result.codeTable} />
+            </div>
+          )}
         </div>
       )}
     </div>
