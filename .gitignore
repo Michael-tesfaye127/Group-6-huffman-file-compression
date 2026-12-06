@@ -1,0 +1,14 @@
+build/
+*.exe
+*.o
+*.huf
+*.tmp
+__pycache__/
+*.pyc
+.venv/
+venv/
+backend/jobs/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+.DS_Store
