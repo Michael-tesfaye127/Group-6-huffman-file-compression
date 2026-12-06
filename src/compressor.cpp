@@ -2,6 +2,7 @@
 
 #include "huffman/bit_writer.hpp"
 #include "huffman/code_generator.hpp"
+#include "huffman/crc32.hpp"
 #include "huffman/file_format.hpp"
 
 #include <array>
@@ -19,11 +20,27 @@ constexpr std::size_t kReadBufferSize = 65536U;
 
 void validateCodeTableForHeader(const CompressedFileHeader& header, const CodeTable& codeTable) {
     for (const auto& entry : header.entries) {
-        if (!codeTable.hasCode(entry.byte)) {
+        if (!codeTable.hasCode(entry.symbol)) {
             throw std::invalid_argument(
                 "Compressor: CodeTable is missing a Huffman code for a present byte.");
         }
     }
+}
+
+void writeUint32LE(std::ostream& out, std::uint32_t value) {
+    char bytes[4]{};
+    for (std::size_t i = 0U; i < 4U; ++i) {
+        bytes[i] = static_cast<char>((value >> (i * 8U)) & 0xFFU);
+    }
+    out.write(bytes, 4);
+}
+
+void writeUint64LE(std::ostream& out, std::uint64_t value) {
+    char bytes[8]{};
+    for (std::size_t i = 0U; i < 8U; ++i) {
+        bytes[i] = static_cast<char>((value >> (i * 8U)) & 0xFFULL);
+    }
+    out.write(bytes, 8);
 }
 
 }  // namespace
@@ -33,6 +50,7 @@ CompressionStats CompressionStats::compute(std::uint64_t originalSizeBytes,
                                            std::uint64_t payloadSizeBytes,
                                            std::uint64_t encodedBits,
                                            std::uint8_t paddingBits,
+                                           std::uint32_t crc32,
                                            double executionTimeMs) noexcept {
     CompressionStats stats;
     stats.originalSizeBytes = originalSizeBytes;
@@ -41,6 +59,7 @@ CompressionStats CompressionStats::compute(std::uint64_t originalSizeBytes,
     stats.compressedSizeBytes = headerSizeBytes + payloadSizeBytes;
     stats.encodedBits = encodedBits;
     stats.paddingBits = paddingBits;
+    stats.crc32 = crc32;
     stats.executionTimeMs = executionTimeMs;
 
     if (originalSizeBytes > 0U) {
@@ -93,7 +112,7 @@ CompressionStats Compressor::compressStream(
 
     const auto startTime = std::chrono::steady_clock::now();
 
-    const CompressedFileHeader header = CompressedFileHeader::fromFrequencies(frequencies, 0U);
+    const CompressedFileHeader header = CompressedFileHeader::fromFrequencies(frequencies, 0U, 0U, 0U);
     validateCodeTableForHeader(header, codeTable);
 
     const std::streampos headerStartPos = out.tellp();
@@ -102,6 +121,7 @@ CompressionStats Compressor::compressStream(
     std::uint64_t payloadBytes = 0U;
     std::uint64_t encodedBits = 0U;
     std::uint8_t paddingBits = 0U;
+    std::uint32_t crcValue = 0U;
 
     if (header.originalSize == 0U) {
         if (in.peek() != std::char_traits<char>::eof()) {
@@ -123,6 +143,12 @@ CompressionStats Compressor::compressStream(
         while (in) {
             in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
             const std::streamsize count = in.gcount();
+            if (count > 0) {
+                crcValue = crc32Update(
+                    crcValue,
+                    reinterpret_cast<const std::uint8_t*>(buffer.data()),
+                    static_cast<std::size_t>(count));
+            }
             for (std::streamsize i = 0; i < count; ++i) {
                 const auto byte = static_cast<std::uint8_t>(buffer[static_cast<std::size_t>(i)]);
                 const auto code = codeTable.findCode(byte);
@@ -147,21 +173,23 @@ CompressionStats Compressor::compressStream(
         encodedBits = static_cast<std::uint64_t>(writer.totalBitsWritten());
         payloadBytes = static_cast<std::uint64_t>(writer.totalBytesWritten());
 
-        if (paddingBits > 0U) {
-            if (headerStartPos == std::streampos(-1)) {
-                throw std::runtime_error(
-                    "Compressor::compressStream: output stream is not seekable to update paddingBits.");
-            }
-            const std::streampos paddingPos =
-                headerStartPos + static_cast<std::streamoff>(CompressedFileHeader::kPaddingBitsOffset);
-            out.seekp(paddingPos);
-            out.put(static_cast<char>(paddingBits));
-            out.seekp(0, std::ios::end);
-            out.flush();
-            if (!out.good()) {
-                throw std::runtime_error(
-                    "Compressor::compressStream: failed updating paddingBits in compressed header.");
-            }
+        if (headerStartPos == std::streampos(-1)) {
+            throw std::runtime_error(
+                "Compressor::compressStream: output stream is not seekable to update header metadata.");
+        }
+
+        out.seekp(headerStartPos + static_cast<std::streamoff>(CompressedFileHeader::kPaddingBitsOffset));
+        out.put(static_cast<char>(paddingBits));
+
+        out.seekp(headerStartPos + static_cast<std::streamoff>(CompressedFileHeader::kEncodedBitsOffset));
+        writeUint64LE(out, encodedBits);
+        writeUint32LE(out, crcValue);
+
+        out.seekp(0, std::ios::end);
+        out.flush();
+        if (!out.good()) {
+            throw std::runtime_error(
+                "Compressor::compressStream: failed updating compressed header metadata.");
         }
     }
 
@@ -174,6 +202,7 @@ CompressionStats Compressor::compressStream(
                                      payloadBytes,
                                      encodedBits,
                                      paddingBits,
+                                     crcValue,
                                      elapsedMs);
 }
 

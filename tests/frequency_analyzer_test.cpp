@@ -1,4 +1,4 @@
-#include "FrequencyAnalyzer.h"
+#include "huffman/FrequencyAnalyzer.h"
 
 #include <cassert>
 #include <fstream>

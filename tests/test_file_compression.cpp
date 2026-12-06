@@ -113,13 +113,13 @@ bool testEmptyStreamCompression() {
     EXPECT_EQ(output[3], '6');
     EXPECT_EQ(static_cast<std::uint8_t>(output[4]), huffman::CompressedFileHeader::kFormatVersion);
     EXPECT_EQ(static_cast<std::uint8_t>(output[5]), std::uint8_t{0});
-    EXPECT_EQ(readUint64LE(output, 6U), std::uint64_t{0});
-    EXPECT_EQ(readUint16LE(output, 14U), std::uint16_t{0});
+    EXPECT_EQ(readUint16LE(output, 6U), std::uint16_t{0});
+    EXPECT_EQ(readUint64LE(output, 8U), std::uint64_t{0});
 
     EXPECT_EQ(stats.originalSizeBytes, std::uint64_t{0});
-    EXPECT_EQ(stats.headerSizeBytes, std::uint64_t{16});
+    EXPECT_EQ(stats.headerSizeBytes, std::uint64_t{28});
     EXPECT_EQ(stats.payloadSizeBytes, std::uint64_t{0});
-    EXPECT_EQ(stats.compressedSizeBytes, std::uint64_t{16});
+    EXPECT_EQ(stats.compressedSizeBytes, std::uint64_t{28});
     EXPECT_EQ(stats.encodedBits, std::uint64_t{0});
     EXPECT_EQ(stats.paddingBits, std::uint8_t{0});
     EXPECT_NEAR(stats.compressionRatio, 0.0, 1e-9);
@@ -140,13 +140,14 @@ bool testSingleUniqueByteCompressionAndPadding() {
         huffman::Compressor::compressStream(in, out, freqs, &leaf);
 
     const std::string output = out.str();
-    const std::size_t expectedHeaderSize = 16U + 1U * 9U;
+    const std::size_t expectedHeaderSize = 28U + 1U * 9U;
     EXPECT_EQ(output.size(), expectedHeaderSize + 1U);
     EXPECT_EQ(static_cast<std::uint8_t>(output[5]), std::uint8_t{1});  // 7 bits -> 1 padding bit
-    EXPECT_EQ(readUint64LE(output, 6U), std::uint64_t{7});
-    EXPECT_EQ(readUint16LE(output, 14U), std::uint16_t{1});
-    EXPECT_EQ(static_cast<std::uint8_t>(output[16]), static_cast<std::uint8_t>('A'));
-    EXPECT_EQ(readUint64LE(output, 17U), std::uint64_t{7});
+    EXPECT_EQ(readUint16LE(output, 6U), std::uint16_t{1});
+    EXPECT_EQ(readUint64LE(output, 8U), std::uint64_t{7});
+    EXPECT_EQ(readUint64LE(output, 16U), std::uint64_t{7});
+    EXPECT_EQ(static_cast<std::uint8_t>(output[28]), static_cast<std::uint8_t>('A'));
+    EXPECT_EQ(readUint64LE(output, 29U), std::uint64_t{7});
 
     EXPECT_EQ(stats.originalSizeBytes, std::uint64_t{7});
     EXPECT_EQ(stats.headerSizeBytes, std::uint64_t{expectedHeaderSize});
@@ -205,7 +206,7 @@ bool testTextFileCompressionEndToEndAndStats() {
     std::remove(outPath.c_str());
 
     // Expected encoded bits per 11-byte block: 5*1 + 3*2 + 2*3 + 1*3 = 20 bits -> 1200 bits = 150 bytes.
-    const std::uint64_t expectedHeaderSize = 16U + 4U * 9U;
+    const std::uint64_t expectedHeaderSize = 28U + 4U * 9U;
     EXPECT_EQ(stats.originalSizeBytes, std::uint64_t{660});
     EXPECT_EQ(stats.headerSizeBytes, expectedHeaderSize);
     EXPECT_EQ(stats.encodedBits, std::uint64_t{1200});
@@ -214,8 +215,8 @@ bool testTextFileCompressionEndToEndAndStats() {
     EXPECT_EQ(stats.compressedSizeBytes, expectedHeaderSize + 150U);
     EXPECT_EQ(compressedBytes.size(), static_cast<std::size_t>(stats.compressedSizeBytes));
     EXPECT_TRUE(stats.compressedSizeBytes < stats.originalSizeBytes);
-    EXPECT_NEAR(stats.compressionRatio, 202.0 / 660.0, 1e-9);
-    EXPECT_NEAR(stats.spaceSavedPercent, (1.0 - 202.0 / 660.0) * 100.0, 1e-7);
+    EXPECT_NEAR(stats.compressionRatio, 214.0 / 660.0, 1e-9);
+    EXPECT_NEAR(stats.spaceSavedPercent, (1.0 - 214.0 / 660.0) * 100.0, 1e-7);
 
     // Verify compressed bits match CodeTable exactly.
     const huffman::CodeTable table = huffman::HuffmanCodeGenerator::generate(&root);
@@ -274,7 +275,7 @@ bool testBinaryBytesPreservation() {
     EXPECT_EQ(stats.encodedBits, std::uint64_t{18});
     EXPECT_EQ(stats.payloadSizeBytes, std::uint64_t{3});
     EXPECT_EQ(stats.paddingBits, std::uint8_t{6});
-    EXPECT_EQ(readUint16LE(compressedBytes, 14U), std::uint16_t{5});
+    EXPECT_EQ(readUint16LE(compressedBytes, 6U), std::uint16_t{5});
     EXPECT_EQ(static_cast<std::uint8_t>(compressedBytes[5]), std::uint8_t{6});
 
     std::istringstream payloadStream(compressedBytes.substr(stats.headerSizeBytes), std::ios::binary);

@@ -20,6 +20,7 @@ struct CompressionStats {
     std::uint64_t payloadSizeBytes{0};
     std::uint64_t encodedBits{0};
     std::uint8_t paddingBits{0};
+    std::uint32_t crc32{0};
     double compressionRatio{0.0};
     double spaceSavedPercent{0.0};
     double executionTimeMs{0.0};
@@ -32,6 +33,7 @@ struct CompressionStats {
                                     std::uint64_t payloadSizeBytes,
                                     std::uint64_t encodedBits,
                                     std::uint8_t paddingBits,
+                                    std::uint32_t crc32,
                                     double executionTimeMs) noexcept;
 };
 

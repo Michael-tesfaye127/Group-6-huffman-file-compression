@@ -1,4 +1,4 @@
-#include "FrequencyAnalyzer.h"
+#include "huffman/FrequencyAnalyzer.h"
 
 #include <fstream>
 #include <iomanip>

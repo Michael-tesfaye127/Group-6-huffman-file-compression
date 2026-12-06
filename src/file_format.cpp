@@ -16,6 +16,14 @@ void writeUint16LE(std::ostream& out, std::uint16_t value) {
     out.write(bytes, 2);
 }
 
+void writeUint32LE(std::ostream& out, std::uint32_t value) {
+    char bytes[4]{};
+    for (std::size_t i = 0U; i < 4U; ++i) {
+        bytes[i] = static_cast<char>((value >> (i * 8U)) & 0xFFU);
+    }
+    out.write(bytes, 4);
+}
+
 void writeUint64LE(std::ostream& out, std::uint64_t value) {
     char bytes[8]{};
     for (std::size_t i = 0U; i < 8U; ++i) {
@@ -34,7 +42,9 @@ std::uint64_t CompressedFileHeader::serializedSize() const noexcept {
 
 CompressedFileHeader CompressedFileHeader::fromFrequencies(
     const std::array<std::uint64_t, 256>& frequencies,
-    std::uint8_t paddingBits) {
+    std::uint8_t paddingBits,
+    std::uint64_t encodedBits,
+    std::uint32_t crc32) {
     if (paddingBits > 7U) {
         throw std::invalid_argument("CompressedFileHeader: paddingBits must be in range 0..7.");
     }
@@ -43,6 +53,8 @@ CompressedFileHeader CompressedFileHeader::fromFrequencies(
     header.version = kFormatVersion;
     header.paddingBits = paddingBits;
     header.originalSize = 0U;
+    header.encodedBits = encodedBits;
+    header.crc32 = crc32;
 
     for (std::size_t i = 0U; i < frequencies.size(); ++i) {
         const std::uint64_t freq = frequencies[i];
@@ -66,7 +78,7 @@ void writeCompressedHeader(std::ostream& out, const CompressedFileHeader& header
     if (header.paddingBits > 7U) {
         throw std::invalid_argument("writeCompressedHeader: paddingBits must be in range 0..7.");
     }
-    if (header.entries.size() > 256U) {
+    if (header.entries.size() > CompressedFileHeader::kMaxSymbols) {
         throw std::invalid_argument("writeCompressedHeader: entry count cannot exceed 256.");
     }
 
@@ -74,11 +86,13 @@ void writeCompressedHeader(std::ostream& out, const CompressedFileHeader& header
               static_cast<std::streamsize>(CompressedFileHeader::kMagic.size()));
     out.put(static_cast<char>(header.version));
     out.put(static_cast<char>(header.paddingBits));
-    writeUint64LE(out, header.originalSize);
     writeUint16LE(out, static_cast<std::uint16_t>(header.entries.size()));
+    writeUint64LE(out, header.originalSize);
+    writeUint64LE(out, header.encodedBits);
+    writeUint32LE(out, header.crc32);
 
     for (const auto& entry : header.entries) {
-        out.put(static_cast<char>(entry.byte));
+        out.put(static_cast<char>(entry.symbol));
         writeUint64LE(out, entry.frequency);
     }
 

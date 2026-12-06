@@ -3,7 +3,7 @@
 
 #include <fstream>
 
-#include "decompressor.hpp"
+#include "huffman/decompressor.hpp"
 
 namespace huffman {
 

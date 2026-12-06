@@ -10,7 +10,11 @@
 #include <string>
 #include <vector>
 
-#include "decompressor.hpp"
+#include "huffman/decompressor.hpp"
+#include "huffman/code_generator.hpp"
+#include "huffman/crc32.hpp"
+#include "huffman/file_format.hpp"
+#include "huffman/huffman_tree.hpp"
 #include "test_encoder.hpp"
 
 using namespace huffman;
@@ -93,7 +97,7 @@ int main() {
     run("hand-built file \"aab\" decodes correctly", [] {
         // freq a=2, b=1 -> tree: left=b(1), right=a(2) -> b=0, a=1
         // "aab" -> bits 1 1 0 -> 0xC0, encoded_bits = 3
-        Bytes f = {'H', 'U', 'F', 'F', 1, 0, 2, 0};
+        Bytes f = {'H', 'U', 'F', '6', 1, 5, 2, 0};
         for (std::uint64_t v : {3ULL, 3ULL}) {
             for (int i = 0; i < 8; ++i) f.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
         }
@@ -109,7 +113,7 @@ int main() {
     // ------------------------------------------------------- edge cases
     run("empty file", [] {
         const Bytes c = testenc::encode({});
-        CHECK(c.size() == kFixedHeaderSize);
+        CHECK(c.size() == CompressedFileHeader::kFixedHeaderSize);
         const DecompressionResult r = decompressBuffer(c);
         CHECK(r.data.empty());
     });
@@ -117,7 +121,7 @@ int main() {
     run("one unique byte repeated (10000 x 'z')", [] {
         const Bytes data(10000, 'z');
         const Bytes c = testenc::encode(data);
-        CHECK(c.size() == kFixedHeaderSize + 9 + 1250);  // 1 bit per byte
+        CHECK(c.size() == CompressedFileHeader::kFixedHeaderSize + 9 + 1250);  // 1 bit per byte
         roundTrip(data);
     });
     run("two unique bytes", [] { roundTrip(fromString("abababbbbbaaaab")); });
@@ -154,8 +158,10 @@ int main() {
             const std::uint64_t n = f1 + f2; f1 = f2; f2 = n;
         }
         roundTrip(b);
-        const auto lengths = codeLengths(rebuildTree(parseHeader(testenc::encode(b)).table));
-        CHECK(lengths[0] == 24);
+        std::array<std::uint64_t, 256> fibFreqs{};
+        for (std::uint8_t ch : b) ++fibFreqs[ch];
+        const CodeTable fibTable = HuffmanCodeGenerator::generate(HuffmanTree::build(fibFreqs).root());
+        CHECK(fibTable.getCode(0).size() == 24);
     });
     run("100 random files of random sizes", [] {
         std::mt19937 rng(42);
@@ -180,8 +186,8 @@ int main() {
         Bytes b = good; b[4] = 9;
         expectError(b, DecompressError::UnsupportedVersion);
     });
-    run("reserved byte not zero", [&] {
-        Bytes b = good; b[5] = 1;
+    run("invalid paddingBits (> 7)", [&] {
+        Bytes b = good; b[5] = 8;
         expectError(b, DecompressError::CorruptHeader);
     });
     run("symbol count > 256", [&] {
@@ -189,7 +195,7 @@ int main() {
         expectError(b, DecompressError::CorruptHeader);
     });
     run("truncated inside frequency table", [&] {
-        Bytes b(good.begin(), good.begin() + kFixedHeaderSize + 5);
+        Bytes b(good.begin(), good.begin() + CompressedFileHeader::kFixedHeaderSize + 5);
         expectError(b, DecompressError::TruncatedData);
     });
     run("truncated payload", [&] {
@@ -205,11 +211,11 @@ int main() {
         expectError(b, DecompressError::CorruptHeader);
     });
     run("zero frequency in table", [&] {
-        Bytes b = good; setU64(b, kFixedHeaderSize + 1, 0);
+        Bytes b = good; setU64(b, CompressedFileHeader::kFixedHeaderSize + 1, 0);
         expectError(b, DecompressError::CorruptHeader);
     });
     run("duplicate / unsorted symbols", [&] {
-        Bytes b = good; b[kFixedHeaderSize + 9] = b[kFixedHeaderSize];
+        Bytes b = good; b[CompressedFileHeader::kFixedHeaderSize + 9] = b[CompressedFileHeader::kFixedHeaderSize];
         expectError(b, DecompressError::CorruptHeader);
     });
     run("encoded bit count tampered", [&] {
@@ -218,7 +224,7 @@ int main() {
     });
     run("frequency overflow", [&] {
         Bytes b = good;
-        setU64(b, kFixedHeaderSize + 1, ~0ULL);
+        setU64(b, CompressedFileHeader::kFixedHeaderSize + 1, ~0ULL);
         expectError(b, DecompressError::CorruptHeader);
     });
     run("empty-file header inconsistent", [] {
@@ -227,7 +233,7 @@ int main() {
         expectError(b, DecompressError::CorruptHeader);
     });
     run("flipped payload bits are detected", [&] {
-        const std::size_t payload_start = parseHeader(good).sizeInBytes();
+        const std::size_t payload_start = static_cast<std::size_t>(parseHeader(good).serializedSize());
         int detected = 0, total = 0;
         for (std::size_t i = payload_start; i < good.size(); ++i) {
             for (int bit = 0; bit < 8; ++bit) {
